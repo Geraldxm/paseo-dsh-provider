@@ -19,6 +19,11 @@ export interface DshProviderSettings {
    * empty string turns inheritance off.
    */
   inheritProvidersFrom: string | null;
+  /**
+   * Whether to mount the permission bridge that turns harness permission presets into
+   * ACP modes, from `agents.providers.dsh.permissionModes`. Defaults to on.
+   */
+  permissionModes: boolean;
 }
 
 const DEFAULT_COMMAND = ["dsh", "--profile", "acp"] as const;
@@ -37,7 +42,7 @@ export function dshProviderSettings(): DshProviderSettings {
   try {
     mtimeMs = statSync(path).mtimeMs;
   } catch {
-    return { command: DEFAULT_COMMAND, env: {}, inheritProvidersFrom: DEFAULT_INHERIT_FROM };
+    return { command: DEFAULT_COMMAND, env: {}, inheritProvidersFrom: DEFAULT_INHERIT_FROM, permissionModes: true };
   }
   if (cached?.mtimeMs === mtimeMs) return cached.settings;
 
@@ -45,6 +50,7 @@ export function dshProviderSettings(): DshProviderSettings {
     command: DEFAULT_COMMAND,
     env: {},
     inheritProvidersFrom: DEFAULT_INHERIT_FROM,
+    permissionModes: true,
   };
   try {
     const entry = JSON.parse(readFileSync(path, "utf8"))?.agents?.providers?.dsh ?? {};
@@ -60,6 +66,7 @@ export function dshProviderSettings(): DshProviderSettings {
     const inherit = entry.inheritProvidersFrom;
     if (inherit === false || inherit === "") settings.inheritProvidersFrom = null;
     else if (typeof inherit === "string") settings.inheritProvidersFrom = inherit;
+    if (entry.permissionModes === false) settings.permissionModes = false;
   } catch {
     // A malformed config keeps the defaults; the daemon reports the real error.
   }

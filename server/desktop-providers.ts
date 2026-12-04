@@ -14,6 +14,7 @@ import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync,
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { dshProviderSettings } from "./paseo-config";
+import { BRIDGE_FD, BRIDGE_FD_ENV, bridgeOverlay } from "./permission-bridge";
 
 /** The loader patch entry that holds the user's custom model providers. */
 export const PROVIDERS_ENTRY_ID = "llm-pi-ai";
@@ -119,12 +120,12 @@ function removeStaleOverlays(directory: string, keep: string): void {
 /**
  * Where `--patch <overlay>` goes: right after the `--profile <name>` pair, where
  * launcher flags belong. Undefined for a command without that pair, or one that
- * already boots the source profile.
+ * already boots the source profile (when one is given).
  */
-export function overlayInsertIndex(command: readonly string[], sourceProfile: string): number | undefined {
+export function overlayInsertIndex(command: readonly string[], sourceProfile: string | undefined): number | undefined {
   const index = command.indexOf("--profile");
   if (index < 1 || index + 1 >= command.length) return undefined;
-  if (command[index + 1] === sourceProfile) return undefined;
+  if (sourceProfile !== undefined && command[index + 1] === sourceProfile) return undefined;
   return index + 2;
 }
 
@@ -136,24 +137,45 @@ export interface DshLaunch {
    * without an overlay, which keeps Paseo's default per-workspace caching.
    */
   catalogKey: string | undefined;
+  /** Whether the permission bridge is mounted, which needs fd 3 as an extra pipe. */
+  bridge: boolean;
 }
 
-/** Resolve the harness command for a new connection, inherited providers included. */
+/**
+ * Resolve the harness command for a new connection: inherited providers and the
+ * permission bridge are each one `--patch` overlay after `--profile <name>`.
+ */
 export function dshLaunch(): DshLaunch {
   const settings = dshProviderSettings();
-  const env = { ...process.env, ...settings.env };
+  const env: Record<string, string | undefined> = { ...process.env, ...settings.env };
+  delete env[BRIDGE_FD_ENV];
+  const patches: string[] = [];
   const source = settings.inheritProvidersFrom;
-  const at = source === null ? undefined : overlayInsertIndex(settings.command, source);
-  const overlay = at === undefined ? undefined : desktopProvidersOverlay(source!, env);
-  if (at === undefined || overlay === undefined) {
-    return { command: settings.command, env, catalogKey: undefined };
+  const providersAt = source === null ? undefined : overlayInsertIndex(settings.command, source);
+  if (providersAt !== undefined) {
+    const overlay = desktopProvidersOverlay(source!, env);
+    if (overlay !== undefined) patches.push(overlay.path);
+  }
+  // The bridge goes into any `--profile` command, the desktop profile included.
+  const at = overlayInsertIndex(settings.command, undefined);
+  let bridge = false;
+  if (settings.permissionModes && at !== undefined) {
+    const home = dshHome(env);
+    const overlay = bridgeOverlay(home, join(home, "cache", "paseo-dsh-provider"));
+    if (overlay !== undefined) {
+      patches.push(overlay.path);
+      env[BRIDGE_FD_ENV] = String(BRIDGE_FD);
+      bridge = true;
+    }
+  }
+  if (at === undefined || patches.length === 0) {
+    return { command: settings.command, env, catalogKey: undefined, bridge: false };
   }
   const [executable, ...args] = settings.command;
   const command: [string, ...string[]] = [
     executable,
     ...args.slice(0, at - 1),
-    "--patch",
-    overlay.path,
+    ...patches.flatMap((path) => ["--patch", path]),
     ...args.slice(at - 1),
   ];
   // Hashed so configured environment values (possibly secrets) never leave the plugin.
@@ -161,7 +183,7 @@ export function dshLaunch(): DshLaunch {
     .update(JSON.stringify({ command, env: settings.env }))
     .digest("hex")
     .slice(0, 32);
-  return { command, env, catalogKey };
+  return { command, env, catalogKey, bridge };
 }
 
 function escapeRegExp(text: string): string {

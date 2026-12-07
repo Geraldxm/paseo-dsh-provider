@@ -2,6 +2,7 @@ import { runAcpProvider } from "@getpaseo/plugin/server/acp";
 import type { ProviderRegistration } from "@getpaseo/plugin/server/provider";
 import { createDshConnector } from "./connector";
 import { dshLaunch } from "./desktop-providers";
+import { dshThinking } from "./thinking";
 import { dshTools } from "./tools";
 
 /**
@@ -21,8 +22,11 @@ export function createDshProvider(): ProviderRegistration {
     description: "DeepSeek Harness over ACP (`dsh --profile acp`)",
     icon: "icon.svg",
     connector: createDshConnector(),
-    transformers: [dshTools],
-    acpOptions: { startupTimeoutMs: 20_000 },
+    transformers: [dshTools, dshThinking],
+    // Reasoning effort is per model in the harness (a hand-declared model without
+    // `reasoningEfforts` has none), so read each model's own levels instead of
+    // giving every model the opening model's.
+    acpOptions: { startupTimeoutMs: 20_000, perModelThinkingOptions: true },
   });
   return {
     ...registration,

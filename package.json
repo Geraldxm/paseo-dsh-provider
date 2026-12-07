@@ -13,7 +13,7 @@
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
-    "@getpaseo/plugin": "0.16.2",
+    "@getpaseo/plugin": "0.19.2",
     "typescript": "^5.9.3",
     "zod": "^4.4.3",
     "@types/node": "^24.19.2"
